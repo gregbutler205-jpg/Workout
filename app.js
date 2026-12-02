@@ -33,6 +33,7 @@ const defaultState = {
 let state = loadState();
 let currentScreen = "dashboard";
 let timerId=null, timerRemaining=20, timerPaused=false;
+let timerAudioContext=null;
 const $ = s=>document.querySelector(s);
 const screen = $("#screen");
 
@@ -62,14 +63,31 @@ function durationText(ms){
   return h?`${h}:${String(m).padStart(2,"0")}:${String(sec).padStart(2,"0")}`:`${m}:${String(sec).padStart(2,"0")}`;
 }
 function toast(msg){const t=document.createElement("div");t.className="toast";t.textContent=msg;document.body.append(t);setTimeout(()=>t.remove(),1800)}
-function playTimerAlert(){
+function prepareTimerAudio(){
   try{
     const AudioCtx=window.AudioContext||window.webkitAudioContext;
-    const ctx=new AudioCtx(); const now=ctx.currentTime;
-    [0,.22,.44].forEach(offset=>{const osc=ctx.createOscillator();const gain=ctx.createGain();osc.type="sine";osc.frequency.value=880;gain.gain.setValueAtTime(.0001,now+offset);gain.gain.exponentialRampToValueAtTime(.22,now+offset+.01);gain.gain.exponentialRampToValueAtTime(.0001,now+offset+.16);osc.connect(gain);gain.connect(ctx.destination);osc.start(now+offset);osc.stop(now+offset+.18)});
-    setTimeout(()=>ctx.close(),1200);
+    if(!AudioCtx)return null;
+    if(!timerAudioContext || timerAudioContext.state==="closed")timerAudioContext=new AudioCtx();
+    if(timerAudioContext.state==="suspended")timerAudioContext.resume().catch(()=>{});
+    return timerAudioContext;
+  }catch{return null}
+}
+async function playTimerAlert(){
+  try{
+    const ctx=prepareTimerAudio();
+    if(ctx){
+      if(ctx.state==="suspended")await ctx.resume();
+      const now=ctx.currentTime,osc=ctx.createOscillator(),gain=ctx.createGain();
+      osc.type="sine";osc.frequency.setValueAtTime(1046.5,now);
+      gain.gain.setValueAtTime(.0001,now);
+      gain.gain.exponentialRampToValueAtTime(.25,now+.01);
+      gain.gain.exponentialRampToValueAtTime(.0001,now+.8);
+      osc.connect(gain);gain.connect(ctx.destination);
+      osc.onended=()=>{osc.disconnect();gain.disconnect()};
+      osc.start(now);osc.stop(now+.85);
+    }
   }catch{}
-  navigator.vibrate?.([250,120,250,120,350]);
+  navigator.vibrate?.(200);
 }
 function setHeader(title,subtitle="",back=false){$("#screenTitle").textContent=title;$("#screenSubtitle").textContent=subtitle;$("#backBtn").classList.toggle("hidden",!back)}
 function navigate(name){currentScreen=name;document.querySelectorAll(".nav-btn").forEach(b=>b.classList.toggle("active",b.dataset.screen===name));render()}
@@ -181,6 +199,7 @@ function saveSet(s){
   if(s<2){startTimer()}else{toast("Set 3 saved")}
 }
 function startTimer(){
+  prepareTimerAudio();
   stopTimer(); timerRemaining=20; timerPaused=false;
   renderTimer(); timerId=setInterval(()=>{if(!timerPaused){timerRemaining--;renderTimer();if(timerRemaining<=0){stopTimer();playTimerAlert();toast("Rest complete")}}},1000);
 }
