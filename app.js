@@ -33,7 +33,6 @@ const defaultState = {
 let state = loadState();
 let currentScreen = "dashboard";
 let timerId=null, timerRemaining=20, timerPaused=false;
-let timerAudioContext=null;
 const $ = s=>document.querySelector(s);
 const screen = $("#screen");
 
@@ -63,48 +62,6 @@ function durationText(ms){
   return h?`${h}:${String(m).padStart(2,"0")}:${String(sec).padStart(2,"0")}`:`${m}:${String(sec).padStart(2,"0")}`;
 }
 function toast(msg){const t=document.createElement("div");t.className="toast";t.textContent=msg;document.body.append(t);setTimeout(()=>t.remove(),1800)}
-function prepareTimerAudio(){
-  try{
-    const AudioCtx=window.AudioContext||window.webkitAudioContext;
-    if(!AudioCtx)return null;
-    if(!timerAudioContext || timerAudioContext.state==="closed")timerAudioContext=new AudioCtx();
-    if(timerAudioContext.state!=="running")timerAudioContext.resume().catch(()=>{});
-    return timerAudioContext;
-  }catch{return null}
-}
-async function playTimerAlert(){
-  let session=null,previousType=null;
-  const restoreSession=()=>{try{if(session)session.type=previousType}catch{}};
-  try{
-    // iPhone Web Audio can follow the Silent switch in its default audio mode.
-    // Request playback only for the ding, then restore the previous audio mode.
-    try{if(navigator.audioSession){session=navigator.audioSession;previousType=session.type;session.type="playback"}}catch{session=null}
-    const ctx=prepareTimerAudio();
-    if(!ctx)throw new Error("Audio is not supported");
-    if(ctx.state!=="running")await ctx.resume();
-    if(ctx.state!=="running")throw new Error("Audio is blocked");
-    const now=ctx.currentTime,osc=ctx.createOscillator(),gain=ctx.createGain();
-    osc.type="sine";osc.frequency.setValueAtTime(1046.5,now);
-    gain.gain.setValueAtTime(.0001,now);
-    gain.gain.exponentialRampToValueAtTime(.4,now+.01);
-    gain.gain.exponentialRampToValueAtTime(.0001,now+1);
-    osc.connect(gain);gain.connect(ctx.destination);
-    osc.onended=()=>{osc.disconnect();gain.disconnect();restoreSession()};
-    osc.start(now);osc.stop(now+1.05);
-    navigator.vibrate?.(200);
-    return true;
-  }catch{
-    restoreSession();
-    toast("Sound is blocked. Tap Test Ding to try again.");
-    return false;
-  }
-}
-async function testTimerDing(){
- const status=$("#soundTestStatus");
- if(status)status.textContent="Testing ding…";
- const started=await playTimerAlert();
- if(status)status.textContent=started?"Ding sent to your audio output. If you did not hear it, raise media volume and check Bluetooth/headphones.":"Sound could not start. Tap Test Ding again.";
-}
 async function checkForAppUpdate(){
  const status=$("#appUpdateStatus");if(status)status.textContent="Checking for an update…";
  if(!("serviceWorker" in navigator)){if(status)status.textContent="Close and reopen the tracker to update.";return}
@@ -237,9 +194,8 @@ function saveSet(s){
   if(s<2){startTimer()}else{toast("Set 3 saved")}
 }
 function startTimer(){
-  prepareTimerAudio();
   stopTimer(); timerRemaining=20; timerPaused=false;
-  renderTimer(); timerId=setInterval(()=>{if(!timerPaused){timerRemaining--;renderTimer();if(timerRemaining<=0){stopTimer();playTimerAlert();toast("Rest complete")}}},1000);
+  renderTimer(); timerId=setInterval(()=>{if(!timerPaused){timerRemaining--;renderTimer();if(timerRemaining<=0){stopTimer();navigator.vibrate?.(200);toast("Rest complete")}}},1000);
 }
 function renderTimer(){
   const a=$("#timerArea"); if(!a)return;
@@ -400,9 +356,9 @@ function renderProgress(){
 }
 function renderMore(){
   setHeader("More","Data and app settings");
-  screen.innerHTML=`<div class="card stack"><h3>Timer Sound</h3><button class="btn blue" id="testDing">Test Ding</button><div class="small muted" id="soundTestStatus" role="status">Keep the tracker open during rests. Sound uses your media volume and current audio output.</div></div><div class="card stack"><h3>App Update</h3><div class="small muted">Version 6 • iPhone sound fix</div><button class="btn outline" id="checkUpdate">Check for Update</button><div class="small muted" id="appUpdateStatus" role="status"></div></div><div class="card stack"><button class="btn blue" id="exportCSV">Export Spreadsheet CSV</button><button class="btn outline" id="exportJSON">Export Backup JSON</button><label>Import Backup JSON<input id="importJSON" type="file" accept="application/json"></label><button class="btn red" id="resetData">Erase All Data</button></div>
+  screen.innerHTML=`<div class="card stack"><h3>App Update</h3><div class="small muted">Version 7 • Silent timer</div><button class="btn outline" id="checkUpdate">Check for Update</button><div class="small muted" id="appUpdateStatus" role="status"></div></div><div class="card stack"><button class="btn blue" id="exportCSV">Export Spreadsheet CSV</button><button class="btn outline" id="exportJSON">Export Backup JSON</button><label>Import Backup JSON<input id="importJSON" type="file" accept="application/json"></label><button class="btn red" id="resetData">Erase All Data</button></div>
   <div class="card"><h3>Progression Rules</h3><p>Increase one plate when all three sets reach 15 or more reps, or any set reaches 20 reps.</p><p>Decrease one plate when any completed set is below 5 reps.</p><p>Otherwise stay at the same weight. Pain or incomplete work triggers Review.</p></div>`;
-  $("#testDing").onclick=testTimerDing;$("#checkUpdate").onclick=checkForAppUpdate;
+  $("#checkUpdate").onclick=checkForAppUpdate;
   $("#exportCSV").onclick=exportCSV;$("#exportJSON").onclick=exportJSON;
   $("#importJSON").onchange=importJSON;
   $("#resetData").onclick=()=>{if(confirm("Erase all app data?")){localStorage.removeItem("strengthTrackerState");state=structuredClone(defaultState);render()}};
